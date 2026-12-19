@@ -163,47 +163,49 @@
 // ============================================================================
 // DEFINITION EXACTE DE LA STRUCTURE swd_log_t CORRIGEE (48 OCTETS = 12 MOTS)
 // ============================================================================
+// minSpan : amplitude verticale minimale affichée sur le graphique (évite d'amplifier le bruit ±1 LSB)
+// rawInvalid : valeur brute sentinelle (MON_NONE) indiquant l'absence de mesure valide
 const STRUCT_FIELDS = [
   // 1 x uint32_t (4 octets)
-  { name: "seq",                          type: "u32", scale: 0.5,               offset: 0, decimals: 0, unit: "",     plot: false },
+  { name: "seq",                          type: "u32", scale: 0.5,               offset: 0, decimals: 0, unit: "",     minSpan: 10,  plot: false },
 
   // 10 x uint16_t (20 octets)
-  { name: "adc_torque_filtered",          type: "u16", scale: 1.0,               offset: 0, decimals: 0, unit: "LSB",  plot: false },
-  { name: "motor_speed_erps",             type: "u16", scale: 1.0,               offset: 0, decimals: 0, unit: "eRPS", plot: false },
-  { name: "battery_voltage_mv",           type: "u16", scale: 0.001,             offset: 0, decimals: 2, unit: "V",    plot: false },
-  { name: "wheel_speed_x10",              type: "u16", scale: 0.1,               offset: 0, decimals: 1, unit: "km/h", plot: false },
-  { name: "imag2_max",                    type: "u16", scale: 0.04,              offset: 0, decimals: 1, unit: "A",    plot: true  },
-  { name: "mon_imag2_reg_max",            type: "u16", scale: 0.04,              offset: 0, decimals: 1, unit: "A",    plot: false },
-  { name: "mon_imag2_filt_max",           type: "u16", scale: 0.04,              offset: 0, decimals: 1, unit: "A",    plot: false },
-  { name: "mon_idc_max_15b",              type: "u16", scale: 0.005,             offset: 0, decimals: 2, unit: "A",    plot: false },
-  { name: "lead_total_q8_8",              type: "u16", scale: 360.0 / 65536.0,   offset: 0, decimals: 1, unit: "°",    plot: false },
-  { name: "error_current",                type: "u16", scale: 0.002,             offset: 0, decimals: 2, unit: "A",    plot: false },
+  { name: "adc_torque_filtered",          type: "u16", scale: 1.0,               offset: 0, decimals: 0, unit: "LSB",  minSpan: 50,  plot: false },
+  { name: "motor_speed_erps",             type: "u16", scale: 1.0,               offset: 0, decimals: 0, unit: "eRPS", minSpan: 50,  plot: false },
+  { name: "battery_voltage_mv",           type: "u16", scale: 0.001,             offset: 0, decimals: 2, unit: "V",    minSpan: 5.0, plot: true  },
+  { name: "wheel_speed_x10",              type: "u16", scale: 0.1,               offset: 0, decimals: 1, unit: "km/h", minSpan: 10,  plot: false },
+  { name: "imag2_max",                    type: "u16", scale: 0.04,              offset: 0, decimals: 1, unit: "A",    minSpan: 5.0, plot: true  },
+  { name: "mon_imag2_reg_max",            type: "u16", scale: 0.04,              offset: 0, decimals: 1, unit: "A",    minSpan: 5.0, plot: false },
+  { name: "mon_imag2_filt_max",           type: "u16", scale: 0.04,              offset: 0, decimals: 1, unit: "A",    minSpan: 5.0, plot: false },
+  { name: "mon_idc_max_15b",              type: "u16", scale: 0.005,             offset: 0, decimals: 2, unit: "A",    minSpan: 5.0, plot: false },
+  { name: "lead_total_q8_8",              type: "u16", scale: 360.0 / 65536.0,   offset: 0, decimals: 1, unit: "°",    minSpan: 5.0, plot: false },
+  { name: "error_current",                type: "u16", scale: 0.002,             offset: 0, decimals: 2, unit: "A",    minSpan: 5.0, plot: false },
 
   // 24 x uint8_t / int8_t (24 octets)
-  { name: "pedal_torque_normalized",      type: "u8",  scale: 0.5,               offset: 0, decimals: 1, unit: "kg",   plot: false },
-  { name: "adc_battery_current_target",   type: "u8",  scale: 0.16,              offset: 0, decimals: 2, unit: "A",    plot: false },
-  { name: "adc_battery_current_max",      type: "u8",  scale: 0.16,              offset: 0, decimals: 2, unit: "A",    plot: false },
-  { name: "adc_battery_current_filtered", type: "u8",  scale: 0.16,              offset: 0, decimals: 2, unit: "A",    plot: true  },
-  { name: "duty_cycle_target",            type: "u8",  scale: 100.0 / 255.0,     offset: 0, decimals: 1, unit: "%",    plot: false },
-  { name: "duty_cycle_actual",            type: "u8",  scale: 100.0 / 255.0,     offset: 0, decimals: 1, unit: "%",    plot: true  },
-  { name: "pedal_cadence_rpm",            type: "u8",  scale: 1.0,               offset: 0, decimals: 0, unit: "rpm",  plot: false },
-  { name: "throttle",                     type: "u8",  scale: 100.0 / 255.0,     offset: 0, decimals: 1, unit: "%",    plot: false },
-  { name: "assistance_1",                 type: "u8",  scale: 1.0,               offset: 0, decimals: 0, unit: "",     plot: false },
-  { name: "assistance_2",                 type: "u8",  scale: 1.0,               offset: 0, decimals: 0, unit: "",     plot: false },
-  { name: "riding_mode",                  type: "u8",  scale: 1.0,               offset: 0, decimals: 0, unit: "",     plot: false },
-  { name: "throttle_virtual",             type: "u8",  scale: 1.0,               offset: 0, decimals: 0, unit: "",     plot: false },
-  { name: "lead_base_total",              type: "u8",  scale: 11520.0 / 65536.0, offset: 0, decimals: 1, unit: "°",    plot: false },
-  { name: "lead_corr",                    type: "i8",  scale: 5760.0 / 65536.0,  offset: 0, decimals: 1, unit: "°",    plot: false },
-  { name: "fw_lead_offset",               type: "u8",  scale: 11520.0 / 65536.0, offset: 0, decimals: 1, unit: "°",    plot: false },
-  { name: "mon_corr_min",                 type: "i8",  scale: 5760.0 / 65536.0,  offset: 0, decimals: 1, unit: "°",    plot: false },
-  { name: "mon_corr_max",                 type: "i8",  scale: 5760.0 / 65536.0,  offset: 0, decimals: 1, unit: "°",    plot: false },
-  { name: "mon_psi_min_x10",              type: "i8",  scale: 0.2,               offset: 0, decimals: 1, unit: "°",    plot: false },
-  { name: "mon_psi_max_x10",              type: "i8",  scale: 0.2,               offset: 0, decimals: 1, unit: "°",    plot: false },
-  { name: "current_protection_code",      type: "u8",  scale: 1.0,               offset: 0, decimals: 0, unit: "",     plot: false },
-  { name: "mon_debug_in_foc",             type: "u8",  scale: 1.0,               offset: 0, decimals: 0, unit: "",     plot: false },
-  { name: "monitor_system_state",         type: "u8",  scale: 1.0,               offset: 0, decimals: 0, unit: "",     plot: false },
-  { name: "mon_debug_in_motor_current",   type: "u8",  scale: 1.0,               offset: 0, decimals: 0, unit: "",     plot: false },
-  { name: "reserve_u8",                   type: "u8",  scale: 1.0,               offset: 0, decimals: 0, unit: "",     plot: false }
+  { name: "pedal_torque_normalized",      type: "u8",  scale: 0.5,               offset: 0, decimals: 1, unit: "kg",   minSpan: 10,  plot: false },
+  { name: "adc_battery_current_target",   type: "u8",  scale: 0.16,              offset: 0, decimals: 2, unit: "A",    minSpan: 5.0, plot: false },
+  { name: "adc_battery_current_max",      type: "u8",  scale: 0.16,              offset: 0, decimals: 2, unit: "A",    minSpan: 5.0, plot: false },
+  { name: "adc_battery_current_filtered", type: "u8",  scale: 0.16,              offset: 0, decimals: 2, unit: "A",    minSpan: 5.0, plot: true  },
+  { name: "duty_cycle_target",            type: "u8",  scale: 100.0 / 255.0,     offset: 0, decimals: 1, unit: "%",    minSpan: 20,  plot: false },
+  { name: "duty_cycle_actual",            type: "u8",  scale: 100.0 / 255.0,     offset: 0, decimals: 1, unit: "%",    minSpan: 20,  plot: true  },
+  { name: "pedal_cadence_rpm",            type: "u8",  scale: 1.0,               offset: 0, decimals: 0, unit: "rpm",  minSpan: 30,  plot: false },
+  { name: "throttle",                     type: "u8",  scale: 100.0 / 255.0,     offset: 0, decimals: 1, unit: "%",    minSpan: 20,  plot: false },
+  { name: "assistance_1",                 type: "u8",  scale: 1.0,               offset: 0, decimals: 0, unit: "",     minSpan: 10,  plot: false },
+  { name: "assistance_2",                 type: "u8",  scale: 1.0,               offset: 0, decimals: 0, unit: "",     minSpan: 10,  plot: false },
+  { name: "riding_mode",                  type: "u8",  scale: 1.0,               offset: 0, decimals: 0, unit: "",     minSpan: 5,   plot: false },
+  { name: "throttle_virtual",             type: "u8",  scale: 1.0,               offset: 0, decimals: 0, unit: "",     minSpan: 20,  plot: false },
+  { name: "lead_base_total",              type: "u8",  scale: 11520.0 / 65536.0, offset: 0, decimals: 1, unit: "°",    minSpan: 5.0, plot: false },
+  { name: "lead_corr",                    type: "i8",  scale: 5760.0 / 65536.0,  offset: 0, decimals: 1, unit: "°",    minSpan: 5.0, plot: false },
+  { name: "fw_lead_offset",               type: "u8",  scale: 11520.0 / 65536.0, offset: 0, decimals: 1, unit: "°",    minSpan: 5.0, plot: false },
+  { name: "mon_corr_min",                 type: "i8",  scale: 5760.0 / 65536.0,  offset: 0, decimals: 1, unit: "°",    minSpan: 5.0, plot: false, rawInvalid: 127 },
+  { name: "mon_corr_max",                 type: "i8",  scale: 5760.0 / 65536.0,  offset: 0, decimals: 1, unit: "°",    minSpan: 5.0, plot: false, rawInvalid: -128 },
+  { name: "mon_psi_min_x10",              type: "i8",  scale: 0.2,               offset: 0, decimals: 1, unit: "°",    minSpan: 5.0, plot: false, rawInvalid: 127 },
+  { name: "mon_psi_max_x10",              type: "i8",  scale: 0.2,               offset: 0, decimals: 1, unit: "°",    minSpan: 5.0, plot: false, rawInvalid: -128 },
+  { name: "current_protection_code",      type: "u8",  scale: 1.0,               offset: 0, decimals: 0, unit: "",     minSpan: 10,  plot: false },
+  { name: "mon_debug_in_foc",             type: "u8",  scale: 1.0,               offset: 0, decimals: 0, unit: "",     minSpan: 10,  plot: false },
+  { name: "monitor_system_state",         type: "u8",  scale: 1.0,               offset: 0, decimals: 0, unit: "",     minSpan: 10,  plot: false },
+  { name: "mon_debug_in_motor_current",   type: "u8",  scale: 1.0,               offset: 0, decimals: 0, unit: "",     minSpan: 10,  plot: false },
+  { name: "reserve_u8",                   type: "u8",  scale: 1.0,               offset: 0, decimals: 0, unit: "",     minSpan: 10,  plot: false }
 ];
 
 // Données dérivées calculées côté PC
@@ -212,22 +214,24 @@ const DERIVED_FIELDS = [
     name: "motor_speed_rpm",
     decimals: 0,
     unit: "rpm",
+    minSpan: 500,
     plot: true,
-    compute: (row) => row.motor_speed_erps * 15 // 4 paires de pôles -> 60 / 4 = 15
+    compute: (row) => row.motor_speed_erps * 15
   },
   {
     name: "battery_power_w",
     decimals: 0,
     unit: "W",
+    minSpan: 100,
     plot: true,
-    compute: (row) => row.battery_voltage_mv * row.adc_battery_current_filtered // V * A
+    compute: (row) => row.battery_voltage_mv * row.adc_battery_current_filtered
   },
   {
     name: "human_power_w",
     decimals: 0,
     unit: "W",
-    plot: true,
-    // Couple (Nm) = kg * 9.81 * 0.17m ; Puissance (W) = Couple * (2 * pi * rpm / 60)
+    minSpan: 100,
+    plot: false,
     compute: (row) => (row.pedal_torque_normalized * 9.81 * 0.17) * (2 * Math.PI * row.pedal_cadence_rpm / 60)
   }
 ];
@@ -355,7 +359,6 @@ function renderSidebarLists() {
 
 function parseBinaryBuffer(buffer, sourceName) {
   const view = new DataView(buffer);
-  const totalPossible = Math.floor(buffer.byteLength / SAMPLE_SIZE);
 
   samples = [];
   globalStats = {};
@@ -363,17 +366,20 @@ function parseBinaryBuffer(buffer, sourceName) {
     globalStats[f.name] = { min: Infinity, minIdx: 0, max: -Infinity, maxIdx: 0 };
   });
 
-  for (let i = 0; i < totalPossible; i++) {
-    const baseOffset = i * SAMPLE_SIZE;
-
+  let bytePos = 0;
+  while (bytePos + SAMPLE_SIZE <= buffer.byteLength) {
+    // Saute les pages partielles remplies de 0xFF
     let isPadding = true;
     for (let b = 0; b < SAMPLE_SIZE; b++) {
-      if (view.getUint8(baseOffset + b) !== 0xFF) { isPadding = false; break; }
+      if (view.getUint8(bytePos + b) !== 0xFF) { isPadding = false; break; }
     }
-    if (isPadding) break;
+    if (isPadding) {
+      bytePos = (Math.floor(bytePos / 256) + 1) * 256;
+      continue;
+    }
 
     const row = { _index: samples.length };
-    let offset = baseOffset;
+    let offset = bytePos;
 
     for (const f of STRUCT_FIELDS) {
       let raw = 0;
@@ -387,11 +393,15 @@ function parseBinaryBuffer(buffer, sourceName) {
       }
       offset += TYPE_SIZES[f.type];
 
-      const val = Number((raw * f.scale + f.offset).toFixed(f.decimals));
-      row[f.name] = val;
+      if (f.rawInvalid !== undefined && raw === f.rawInvalid) {
+        row[f.name] = null; // Valeur sentinelle MON_NONE : aucune mesure valide
+      } else {
+        const val = Number((raw * f.scale + f.offset).toFixed(f.decimals));
+        row[f.name] = val;
 
-      if (val < globalStats[f.name].min) { globalStats[f.name].min = val; globalStats[f.name].minIdx = row._index; }
-      if (val > globalStats[f.name].max) { globalStats[f.name].max = val; globalStats[f.name].maxIdx = row._index; }
+        if (val < globalStats[f.name].min) { globalStats[f.name].min = val; globalStats[f.name].minIdx = row._index; }
+        if (val > globalStats[f.name].max) { globalStats[f.name].max = val; globalStats[f.name].maxIdx = row._index; }
+      }
     }
 
     for (const df of DERIVED_FIELDS) {
@@ -403,6 +413,7 @@ function parseBinaryBuffer(buffer, sourceName) {
     }
 
     samples.push(row);
+    bytePos += SAMPLE_SIZE;
   }
 
   document.getElementById("statusText").textContent = `${sourceName} : ${samples.length} échantillons (${SAMPLE_SIZE} octets/sample)`;
@@ -436,10 +447,9 @@ document.getElementById("btnDemo").addEventListener("click", () => {
     const effort = Math.max(0, Math.sin(t * 0.6) * 0.7 + (i > 550 && i < 680 ? 0.5 * Math.sin((i - 550) * Math.PI / 130) : 0));
     const speedKmh = Math.min(32, 8 + 18 * (1 - Math.exp(-t * 0.35)) + 3 * Math.sin(t * 0.6));
 
-    // Simulation d'états système : bit 0 (Motor not init) au démarrage, bit 6 (Overcurrent) sur pic de courant
     let simSysState = 0;
-    if (i < 15) simSysState = 1;                       // ERROR_NOT_INIT (1)
-    else if (i > 600 && i < 640) simSysState = (1 << 6); // ERROR_BATTERY_OVERCURRENT (64)
+    if (i < 15) simSysState = 1;
+    else if (i > 600 && i < 640) simSysState = (1 << 6);
 
     v.setUint32(off + 0,  (i + 1) * 2, true);
     v.setUint16(off + 4,  Math.round(170 + effort * 240 + Math.sin(t * 12) * 25), true);
@@ -470,13 +480,13 @@ document.getElementById("btnDemo").addEventListener("click", () => {
     v.setUint8(off + 36, Math.round((8 + effort * 14) / 0.17578));
     v.setInt8(off + 37,  Math.round((effort - 0.3) * 25));
     v.setUint8(off + 38, speedKmh > 25 ? Math.round((speedKmh - 25) * 4) : 0);
-    v.setInt8(off + 39, -8);
-    v.setInt8(off + 40, 12);
-    v.setInt8(off + 41, -10);
-    v.setInt8(off + 42, 15);
+    v.setInt8(off + 39, i < 100 ? 127 : -8);
+    v.setInt8(off + 40, i < 100 ? -128 : 12);
+    v.setInt8(off + 41, i < 100 ? 127 : -10);
+    v.setInt8(off + 42, i < 100 ? -128 : 15);
     v.setUint8(off + 43, (i > 600 && i < 640) ? 126 : 0);
     v.setUint8(off + 44, 1);
-    v.setUint8(off + 45, simSysState); // monitor_system_state simulé
+    v.setUint8(off + 45, simSysState);
     v.setUint8(off + 46, 0);
     v.setUint8(off + 47, 0);
   }
@@ -493,14 +503,22 @@ function updateAllMinMaxCells() {
     const maxCell = document.getElementById(`max-${f.name}`);
 
     if (minCell) {
-      const minSeq = samples[st.minIdx].seq;
-      minCell.innerHTML = `<span class="stat-link" title="Aller au Min (Seq #${minSeq})">${st.min.toFixed(f.decimals)}</span>`;
-      minCell.firstChild.onclick = () => jumpToSample(st.minIdx);
+      if (st.min === Infinity) {
+        minCell.innerHTML = `<span title="Aucune mesure valide (MON_NONE)">-</span>`;
+      } else {
+        const minSeq = samples[st.minIdx].seq;
+        minCell.innerHTML = `<span class="stat-link" title="Aller au Min (Seq #${minSeq})">${st.min.toFixed(f.decimals)}</span>`;
+        minCell.firstChild.onclick = () => jumpToSample(st.minIdx);
+      }
     }
     if (maxCell) {
-      const maxSeq = samples[st.maxIdx].seq;
-      maxCell.innerHTML = `<span class="stat-link" title="Aller au Max (Seq #${maxSeq})">${st.max.toFixed(f.decimals)}</span>`;
-      maxCell.firstChild.onclick = () => jumpToSample(st.maxIdx);
+      if (st.max === -Infinity) {
+        maxCell.innerHTML = `<span title="Aucune mesure valide (MON_NONE)">-</span>`;
+      } else {
+        const maxSeq = samples[st.maxIdx].seq;
+        maxCell.innerHTML = `<span class="stat-link" title="Aller au Max (Seq #${maxSeq})">${st.max.toFixed(f.decimals)}</span>`;
+        maxCell.firstChild.onclick = () => jumpToSample(st.maxIdx);
+      }
     }
   });
 }
@@ -520,7 +538,10 @@ function updateCursorPanel() {
 
   ALL_FIELDS.forEach(f => {
     const el = document.getElementById(`val-${f.name}`);
-    if (el) el.textContent = row[f.name].toFixed(f.decimals);
+    if (el) {
+      const val = row[f.name];
+      el.textContent = (val === null || val === undefined) ? "-" : val.toFixed(f.decimals);
+    }
   });
 
   const sysEl = document.getElementById("systemStateDecoded");
@@ -554,24 +575,51 @@ function drawChart() {
     ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
   }
 
-  const activeFields = getActiveFields();
+  // On ne retient pour l'affichage que les courbes actives ayant au moins une mesure valide
+  const validActiveFields = getActiveFields().filter(f => globalStats[f.name].min !== Infinity);
   const padTop = 20, padBottom = 20, plotH = H - padTop - padBottom;
 
-  activeFields.forEach(f => {
-    let minV = globalStats[f.name].min;
-    let maxV = globalStats[f.name].max;
-    if (maxV === minV) { maxV += 1; minV -= 1; }
+  // Identifie les courbes bridées par minSpan pour les étager verticalement (éviter le chevauchement au centre)
+  const clampedFields = validActiveFields.filter(f => {
+    const rawSpan = globalStats[f.name].max - globalStats[f.name].min;
+    return rawSpan < (f.minSpan || 1);
+  });
+  const clampedCount = clampedFields.length;
+
+  validActiveFields.forEach(f => {
+    const rawMin = globalStats[f.name].min;
+    const rawMax = globalStats[f.name].max;
+    const minSpan = f.minSpan || 1;
+    let minV = rawMin;
+    let maxV = rawMax;
+
+    if ((rawMax - rawMin) < minSpan) {
+      const center = (rawMax + rawMin) / 2;
+      const clampedIdx = clampedFields.findIndex(cf => cf.name === f.name);
+      const targetRatio = (clampedIdx + 1) / (clampedCount + 1);
+      minV = center - targetRatio * minSpan;
+      maxV = minV + minSpan;
+    }
 
     ctx.strokeStyle = f.color;
     ctx.lineWidth = 1.6;
     ctx.beginPath();
 
+    let penDown = false;
     for (let i = 0; i < count; i++) {
       const val = samples[viewStart + i][f.name];
+      if (val === null || val === undefined) {
+        penDown = false; // Interrompt le tracé tant que la donnée est MON_NONE
+        continue;
+      }
       const x = (i / Math.max(1, count - 1)) * W;
       const y = padTop + plotH - ((val - minV) / (maxV - minV)) * plotH;
-      if (i === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
+      if (!penDown) {
+        ctx.moveTo(x, y);
+        penDown = true;
+      } else {
+        ctx.lineTo(x, y);
+      }
     }
     ctx.stroke();
   });
@@ -645,7 +693,9 @@ document.getElementById("btnCsv").addEventListener("click", () => {
 
   for (const row of samples) {
     const formattedRow = ALL_FIELDS.map(f => {
-      const str = row[f.name].toFixed(f.decimals);
+      const val = row[f.name];
+      if (val === null || val === undefined) return "";
+      const str = val.toFixed(f.decimals);
       return decSep === "," ? str.replace(".", ",") : str;
     });
     formattedRow.push(decodeSystemState(row.monitor_system_state));

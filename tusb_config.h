@@ -1,0 +1,26 @@
+#ifndef _TUSB_CONFIG_H_
+#define _TUSB_CONFIG_H_
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define CFG_TUSB_RHPORT0_MODE       OPT_MODE_DEVICE
+#define CFG_TUSB_OS                 OPT_OS_NONE
+#define CFG_TUD_ENDPOINT0_SIZE      64
+
+// Activation uniquement de la classe Mass Storage (Clé USB)
+#define CFG_TUD_CDC                 0
+#define CFG_TUD_MSC                 1
+#define CFG_TUD_HID                 0
+#define CFG_TUD_MIDI                0
+#define CFG_TUD_VENDOR              0
+
+// Taille du tampon de transfert USB MSC
+#define CFG_TUD_MSC_EP_BUFSIZE      512
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

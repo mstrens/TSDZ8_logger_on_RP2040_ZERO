@@ -161,15 +161,13 @@
 
 <script>
 // ============================================================================
-// DEFINITION EXACTE DE LA STRUCTURE swd_log_t CORRIGEE (48 OCTETS = 12 MOTS)
+// DEFINITION EXACTE DE LA STRUCTURE swd_log_t (48 OCTETS = 12 MOTS)
 // ============================================================================
-// minSpan : amplitude verticale minimale affichée sur le graphique (évite d'amplifier le bruit ±1 LSB)
-// rawInvalid : valeur brute sentinelle (MON_NONE) indiquant l'absence de mesure valide
 const STRUCT_FIELDS = [
-  // 1 x uint32_t (4 octets)
+  // 1 x uint32_t (4 octets : 0..3)
   { name: "seq",                          type: "u32", scale: 0.5,               offset: 0, decimals: 0, unit: "",     minSpan: 10,  plot: false },
 
-  // 10 x uint16_t (20 octets)
+  // 10 x uint16_t (20 octets : 4..23)
   { name: "adc_torque_filtered",          type: "u16", scale: 1.0,               offset: 0, decimals: 0, unit: "LSB",  minSpan: 50,  plot: false },
   { name: "motor_speed_erps",             type: "u16", scale: 1.0,               offset: 0, decimals: 0, unit: "eRPS", minSpan: 50,  plot: false },
   { name: "battery_voltage_mv",           type: "u16", scale: 0.001,             offset: 0, decimals: 2, unit: "V",    minSpan: 5.0, plot: true  },
@@ -181,7 +179,7 @@ const STRUCT_FIELDS = [
   { name: "lead_total_q8_8",              type: "u16", scale: 360.0 / 65536.0,   offset: 0, decimals: 1, unit: "°",    minSpan: 5.0, plot: false },
   { name: "error_current",                type: "u16", scale: 0.002,             offset: 0, decimals: 2, unit: "A",    minSpan: 5.0, plot: false },
 
-  // 24 x uint8_t / int8_t (24 octets)
+  // 24 x uint8_t / int8_t (24 octets : 24..47) -> Total = 48 octets
   { name: "pedal_torque_normalized",      type: "u8",  scale: 0.5,               offset: 0, decimals: 1, unit: "kg",   minSpan: 10,  plot: false },
   { name: "adc_battery_current_target",   type: "u8",  scale: 0.16,              offset: 0, decimals: 2, unit: "A",    minSpan: 5.0, plot: false },
   { name: "adc_battery_current_max",      type: "u8",  scale: 0.16,              offset: 0, decimals: 2, unit: "A",    minSpan: 5.0, plot: false },
@@ -272,6 +270,7 @@ function decodeProtectionCode(code) {
 const PALETTE = ["#38bdf8", "#f43f5e", "#4ade80", "#facc15", "#c084fc", "#fb923c"];
 const TYPE_SIZES = { u32: 4, i32: 4, u16: 2, i16: 2, u8: 1, i8: 1 };
 const SAMPLE_SIZE = STRUCT_FIELDS.reduce((acc, f) => acc + TYPE_SIZES[f.type], 0); // 48 octets
+const FLASH_PAGE_SIZE = 256;
 
 let activeFieldNames = ALL_FIELDS.filter(f => f.plot).slice(0, 6).map(f => f.name);
 
@@ -357,6 +356,36 @@ function renderSidebarLists() {
   }
 }
 
+// Vérifie qu'une trame candidate de 48 octets est structurellement valide et synchronisée
+function isValidFrame(view, bytePos, lastValidRawSeq) {
+  const rawSeq = view.getUint32(bytePos, true);
+  // 1. seq doit être strictement positif, pair et raisonnable (< 50 millions = ~14 jours à 40 Hz)
+  if (rawSeq === 0 || (rawSeq & 1) !== 0 || rawSeq > 50000000) return false;
+
+  // 2. Cohérence des champs clés de la structure swd_log_t (48 octets)
+  const torqueAdc  = view.getUint16(bytePos + 4, true);
+  const battMv     = view.getUint16(bytePos + 8, true);
+  const torqueNorm = view.getUint8(bytePos + 24);
+  const ridingMode = view.getUint8(bytePos + 34);
+  const reserveU8  = view.getUint8(bytePos + 47);
+
+  if (torqueAdc > 1024) return false;                   // ADC 10 bits max = 1023
+  if (battMv < 15000 || battMv > 80000) return false;   // Batterie entre 15 V et 80 V
+  if (torqueNorm > 160) return false;                   // Couple normalisé 0..160
+  if (ridingMode > 10) return false;                    // Mode d'assistance 0..10
+  if (reserveU8 !== 0) return false;                    // Octet de réserve toujours à 0
+
+  // 3. Si une trame précédente existe dans la même session, éviter les faux positifs isolés
+  // (autorise soit une suite croissante, soit un redémarrage propre proche du début seq <= 200)
+  if (lastValidRawSeq !== -1) {
+    const isNextInSession = (rawSeq > lastValidRawSeq) && ((rawSeq - lastValidRawSeq) <= 4000);
+    const isNewSessionStart = (rawSeq < lastValidRawSeq) && (rawSeq <= 200);
+    if (!isNextInSession && !isNewSessionStart) return false;
+  }
+
+  return true;
+}
+
 function parseBinaryBuffer(buffer, sourceName) {
   const view = new DataView(buffer);
 
@@ -367,18 +396,38 @@ function parseBinaryBuffer(buffer, sourceName) {
   });
 
   let bytePos = 0;
+  let sessionCount = 1;
+  let prevSeq = -1;
+  let skippedBytes = 0;
+
   while (bytePos + SAMPLE_SIZE <= buffer.byteLength) {
-    // Saute les pages partielles remplies de 0xFF
-    let isPadding = true;
-    for (let b = 0; b < SAMPLE_SIZE; b++) {
-      if (view.getUint8(bytePos + b) !== 0xFF) { isPadding = false; break; }
-    }
-    if (isPadding) {
-      bytePos = (Math.floor(bytePos / 256) + 1) * 256;
-      continue;
+    const rawSeq = view.getUint32(bytePos, true);
+
+    // Fin de page partielle remplie de 0xFF par flush_partial_page_to_flash()
+    if (rawSeq === 0xFFFFFFFF) {
+      const nextPagePos = (Math.floor(bytePos / FLASH_PAGE_SIZE) + 1) * FLASH_PAGE_SIZE;
+      if (nextPagePos > bytePos) {
+        bytePos = nextPagePos;
+        continue;
+      }
     }
 
-    const row = { _index: samples.length };
+    // Auto-resynchronisation si glissement SWD ou trame corrompue détectée
+    if (!isValidFrame(view, bytePos, prevSeq)) {
+      // Vérifie d'abord si une nouvelle session commence ici (rawSeq <= 200 avec trame valide)
+      if (!isValidFrame(view, bytePos, -1)) {
+        bytePos += 4; // Avance d'un mot de 32 bits (4 octets) pour retrouver l'alignement
+        skippedBytes += 4;
+        continue;
+      }
+    }
+
+    if (prevSeq !== -1 && rawSeq < prevSeq) {
+      sessionCount++;
+    }
+    prevSeq = rawSeq;
+
+    const row = { _index: samples.length, _session: sessionCount };
     let offset = bytePos;
 
     for (const f of STRUCT_FIELDS) {
@@ -416,7 +465,9 @@ function parseBinaryBuffer(buffer, sourceName) {
     bytePos += SAMPLE_SIZE;
   }
 
-  document.getElementById("statusText").textContent = `${sourceName} : ${samples.length} échantillons (${SAMPLE_SIZE} octets/sample)`;
+  const sizeKb = (buffer.byteLength / 1024).toFixed(1);
+  const resyncInfo = skippedBytes > 0 ? ` | ${skippedBytes} octets corrompus ignorés` : "";
+  document.getElementById("statusText").textContent = `${sourceName} (${sizeKb} Ko) : ${samples.length} échantillons | ${sessionCount} session(s)${resyncInfo}`;
   ["btnCsv", "btnPrevFast", "btnPrevSlow", "btnNextSlow", "btnNextFast", "gotoSeqInput"].forEach(id => {
     document.getElementById(id).disabled = samples.length === 0;
   });
@@ -534,7 +585,7 @@ function jumpToSample(idx) {
 function updateCursorPanel() {
   if (samples.length === 0) return;
   const row = samples[cursorIndex];
-  document.getElementById("cursorSeqLabel").textContent = `Seq #${row.seq} (idx ${cursorIndex})`;
+  document.getElementById("cursorSeqLabel").textContent = `Seq #${row.seq} (idx ${cursorIndex} | S${row._session})`;
 
   ALL_FIELDS.forEach(f => {
     const el = document.getElementById(`val-${f.name}`);
@@ -685,6 +736,7 @@ document.getElementById("gotoSeqInput").addEventListener("change", (e) => {
 document.getElementById("btnCsv").addEventListener("click", () => {
   const decSep = document.getElementById("decimalSepSelect").value;
   const header = [
+    "session",
     ...ALL_FIELDS.map(f => f.unit ? `${f.name}_${f.unit}` : f.name),
     "system_state_decoded",
     "protection_code_decoded"
@@ -692,12 +744,15 @@ document.getElementById("btnCsv").addEventListener("click", () => {
   const lines = [header];
 
   for (const row of samples) {
-    const formattedRow = ALL_FIELDS.map(f => {
-      const val = row[f.name];
-      if (val === null || val === undefined) return "";
-      const str = val.toFixed(f.decimals);
-      return decSep === "," ? str.replace(".", ",") : str;
-    });
+    const formattedRow = [
+      row._session,
+      ...ALL_FIELDS.map(f => {
+        const val = row[f.name];
+        if (val === null || val === undefined) return "";
+        const str = val.toFixed(f.decimals);
+        return decSep === "," ? str.replace(".", ",") : str;
+      })
+    ];
     formattedRow.push(decodeSystemState(row.monitor_system_state));
     formattedRow.push(decodeProtectionCode(row.current_protection_code));
     lines.push(formattedRow.join(";"));

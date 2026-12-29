@@ -1,0 +1,717 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<title>TSDZ8 SWD Log Analyzer</title>
+<style>
+  :root {
+    --bg: #12151c; --panel: #1b202b; --border: #2c3446; --text: #e2e8f0;
+    --muted: #94a3b8; --accent: #3b82f6; --accent-hover: #2563eb;
+  }
+  * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+  body { margin: 0; background: var(--bg); color: var(--text); display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+  header { background: var(--panel); border-bottom: 1px solid var(--border); padding: 10px 16px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  header h1 { font-size: 16px; margin: 0; color: #fff; letter-spacing: 0.3px; margin-right: 6px; }
+  .btn { background: var(--accent); color: #fff; border: none; padding: 6px 12px; border-radius: 5px; cursor: pointer; font-size: 13px; font-weight: 500; }
+  .btn:hover { background: var(--accent-hover); }
+  .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+  .btn-demo { background: #8b5cf6; }
+  .btn-demo:hover { background: #7c3aed; }
+  .btn-secondary { background: #2c3446; }
+  .btn-secondary:hover { background: #3b465e; }
+  input[type="file"] { display: none; }
+  .file-label { background: #10b981; color: #052e16; font-weight: 600; padding: 6px 12px; border-radius: 5px; cursor: pointer; font-size: 13px; }
+  .file-label:hover { background: #059669; color: #fff; }
+  .csv-group { display: inline-flex; align-items: center; gap: 6px; background: #151922; border: 1px solid var(--border); padding: 3px 6px 3px 10px; border-radius: 5px; font-size: 12px; color: var(--muted); }
+  .status { font-size: 13px; color: var(--muted); margin-left: auto; }
+
+  .main-grid { display: grid; grid-template-columns: 510px 1fr; flex: 1; overflow: hidden; }
+  .sidebar { background: var(--panel); border-right: 1px solid var(--border); display: flex; flex-direction: column; overflow: hidden; padding: 10px; gap: 8px; }
+  .card { background: #151922; border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; display: flex; flex-direction: column; }
+  .card-fixed { flex-shrink: 0; border-color: #3b4c6b; background: #161c28; }
+  .card-scroll { flex: 1; overflow: hidden; }
+  .card h2 { font-size: 11.5px; text-transform: uppercase; color: var(--muted); margin: 0 0 6px 0; letter-spacing: 0.5px; display: flex; justify-content: space-between; align-items: center; }
+
+  table.vars-table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+  table.vars-table th { text-align: left; color: var(--muted); font-weight: 600; padding: 4px 4px; border-bottom: 1px solid var(--border); position: sticky; top: 0; background: #151922; z-index: 1; }
+  .card-fixed table.vars-table th { background: #161c28; }
+  table.vars-table td { padding: 3px 4px; border-bottom: 1px solid #1e2433; }
+  table.vars-table tr:hover { background: #1f2636; }
+
+  .col-plot { width: 48px; white-space: nowrap; }
+  .col-name { width: auto; }
+  .col-val  { width: 68px; text-align: right; white-space: nowrap; }
+  .col-stat { width: 64px; text-align: right; white-space: nowrap; }
+
+  .plot-cell-wrap { display: inline-flex; align-items: center; gap: 6px; }
+  .color-dot { display: inline-block; width: 11px; height: 11px; border-radius: 50%; flex-shrink: 0; border: 1px solid rgba(255,255,255,0.4); }
+  .val-cell { text-align: right; font-family: ui-monospace, monospace; font-weight: 700; color: #fff; }
+  .stat-cell { text-align: right; font-family: ui-monospace, monospace; color: #94a3b8; }
+  .stat-link { cursor: pointer; text-decoration: underline dotted; color: #60a5fa; }
+  .stat-link:hover { color: #93c5fd; text-decoration: underline; }
+  .empty-hint { font-size: 11px; color: var(--muted); font-style: italic; padding: 6px 0; text-align: center; }
+
+  .chart-area { display: flex; flex-direction: column; padding: 12px; gap: 8px; overflow: hidden; }
+  .toolbar { display: flex; align-items: center; gap: 8px; background: var(--panel); padding: 8px 12px; border-radius: 6px; border: 1px solid var(--border); flex-wrap: wrap; font-size: 12px; }
+  .state-banner { display: flex; align-items: center; gap: 16px; background: #161c28; border: 1px solid #2c3446; padding: 6px 12px; border-radius: 6px; font-size: 12px; flex-wrap: wrap; }
+  .state-badge { font-family: ui-monospace, monospace; font-weight: 600; padding: 2px 7px; border-radius: 4px; background: #1e293b; color: #38bdf8; }
+  .state-badge.err { background: #450a0a; color: #fca5a5; border: 1px solid #991b1b; }
+  .canvas-wrapper { flex: 1; position: relative; background: #0d1017; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+  canvas { width: 100%; height: 100%; display: block; cursor: crosshair; }
+  .help-bar { font-size: 11px; color: var(--muted); display: flex; justify-content: space-between; }
+  select { background: var(--bg); color: var(--text); border: 1px solid var(--border); padding: 4px 6px; border-radius: 4px; font-size: 12px; }
+  kbd { background: #2c3446; padding: 1px 5px; border-radius: 3px; font-size: 11px; color: #fff; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>⚡ TSDZ8 SWD Log Analyzer</h1>
+  <label class="file-label" for="fileInput">📂 Ouvrir LOG.BIN</label>
+  <input type="file" id="fileInput" accept=".bin,.BIN">
+  <button class="btn btn-demo" id="btnDemo">🧪 Charger démo (1000 samples)</button>
+  <div class="csv-group">
+    <span>Décimale :</span>
+    <select id="decimalSepSelect" title="Choisir le séparateur décimal pour l'export CSV">
+      <option value="," selected>, (Virgule)</option>
+      <option value=".">. (Point)</option>
+    </select>
+    <button class="btn" id="btnCsv" disabled>💾 Exporter CSV</button>
+  </div>
+  <span class="status" id="statusText">Prêt (Struct : 48 octets / 12 mots).</span>
+</header>
+
+<div class="main-grid">
+  <div class="sidebar">
+    <div class="card card-fixed">
+      <h2>
+        <span>📈 Courbes affichées (<span id="activeCountLabel">0</span>/6)</span>
+        <span style="color:#fff; font-family:ui-monospace,monospace;" id="cursorSeqLabel">Seq -</span>
+      </h2>
+      <table class="vars-table">
+        <thead>
+          <tr>
+            <th class="col-plot">Courbe</th>
+            <th class="col-name">Variable</th>
+            <th class="col-val">Curseur</th>
+            <th class="col-stat">Min</th>
+            <th class="col-stat">Max</th>
+          </tr>
+        </thead>
+        <tbody id="activeVarsBody"></tbody>
+      </table>
+      <div class="empty-hint" id="emptyActiveHint" style="display:none;">Cochez une variable ci-dessous pour l'afficher</div>
+    </div>
+
+    <div class="card card-scroll">
+      <h2>
+        <span>📋 Autres variables (A → Z)</span>
+        <span style="font-size:10px; font-weight:normal;">Clic Min/Max = centrer</span>
+      </h2>
+      <div style="overflow-y: auto; flex: 1;">
+        <table class="vars-table">
+          <thead>
+            <tr>
+              <th class="col-plot">Plot</th>
+              <th class="col-name">Variable</th>
+              <th class="col-val">Curseur</th>
+              <th class="col-stat">Min</th>
+              <th class="col-stat">Max</th>
+            </tr>
+          </thead>
+          <tbody id="inactiveVarsBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <div class="chart-area">
+    <div class="toolbar">
+      <span>Zoom :</span>
+      <select id="zoomSelect">
+        <option value="100">100</option>
+        <option value="250">250</option>
+        <option value="500" selected>500</option>
+        <option value="1000">1 000</option>
+        <option value="2500">2 500</option>
+        <option value="999999">Tout</option>
+      </select>
+      <button class="btn btn-secondary" id="btnPrevFast" disabled>⏪ -250</button>
+      <button class="btn btn-secondary" id="btnPrevSlow" disabled>◀ -10</button>
+      <button class="btn btn-secondary" id="btnNextSlow" disabled>+10 ▶</button>
+      <button class="btn btn-secondary" id="btnNextFast" disabled>+250 ⏩</button>
+      <span style="margin-left: auto;">Aller au Seq : <input type="number" id="gotoSeqInput" style="width: 85px; background: var(--bg); color: #fff; border: 1px solid var(--border); padding: 3px 6px; border-radius: 4px;" disabled></span>
+    </div>
+
+    <div class="state-banner">
+      <span>État système : <span class="state-badge" id="systemStateDecoded">-</span></span>
+      <span>Code protection : <span class="state-badge" id="protCodeDecoded">-</span></span>
+    </div>
+
+    <div class="canvas-wrapper">
+      <canvas id="chartCanvas"></canvas>
+    </div>
+
+    <div class="help-bar">
+      <span>Clavier : <kbd>←</kbd> <kbd>→</kbd> Défilement lent | <kbd>Shift</kbd> + <kbd>←</kbd> <kbd>→</kbd> Défilement rapide | <kbd>Molette</kbd> Zoom</span>
+      <span id="windowInfo">Fenêtre : 0 - 0</span>
+    </div>
+  </div>
+</div>
+
+<script>
+// ============================================================================
+// DEFINITION EXACTE DE LA STRUCTURE swd_log_t CORRIGEE (48 OCTETS = 12 MOTS)
+// ============================================================================
+// minSpan : amplitude verticale minimale affichée sur le graphique (évite d'amplifier le bruit ±1 LSB)
+// rawInvalid : valeur brute sentinelle (MON_NONE) indiquant l'absence de mesure valide
+const STRUCT_FIELDS = [
+  // 1 x uint32_t (4 octets)
+  { name: "seq",                          type: "u32", scale: 0.5,               offset: 0, decimals: 0, unit: "",     minSpan: 10,  plot: false },
+
+  // 10 x uint16_t (20 octets)
+  { name: "adc_torque_filtered",          type: "u16", scale: 1.0,               offset: 0, decimals: 0, unit: "LSB",  minSpan: 50,  plot: false },
+  { name: "motor_speed_erps",             type: "u16", scale: 1.0,               offset: 0, decimals: 0, unit: "eRPS", minSpan: 50,  plot: false },
+  { name: "battery_voltage_mv",           type: "u16", scale: 0.001,             offset: 0, decimals: 2, unit: "V",    minSpan: 5.0, plot: true  },
+  { name: "wheel_speed_x10",              type: "u16", scale: 0.1,               offset: 0, decimals: 1, unit: "km/h", minSpan: 10,  plot: false },
+  { name: "imag2_max",                    type: "u16", scale: 0.04,              offset: 0, decimals: 1, unit: "A",    minSpan: 5.0, plot: true  },
+  { name: "mon_imag2_reg_max",            type: "u16", scale: 0.04,              offset: 0, decimals: 1, unit: "A",    minSpan: 5.0, plot: false },
+  { name: "mon_imag2_filt_max",           type: "u16", scale: 0.04,              offset: 0, decimals: 1, unit: "A",    minSpan: 5.0, plot: false },
+  { name: "mon_idc_max_15b",              type: "u16", scale: 0.005,             offset: 0, decimals: 2, unit: "A",    minSpan: 5.0, plot: false },
+  { name: "lead_total_q8_8",              type: "u16", scale: 360.0 / 65536.0,   offset: 0, decimals: 1, unit: "°",    minSpan: 5.0, plot: false },
+  { name: "error_current",                type: "u16", scale: 0.002,             offset: 0, decimals: 2, unit: "A",    minSpan: 5.0, plot: false },
+
+  // 24 x uint8_t / int8_t (24 octets)
+  { name: "pedal_torque_normalized",      type: "u8",  scale: 0.5,               offset: 0, decimals: 1, unit: "kg",   minSpan: 10,  plot: false },
+  { name: "adc_battery_current_target",   type: "u8",  scale: 0.16,              offset: 0, decimals: 2, unit: "A",    minSpan: 5.0, plot: false },
+  { name: "adc_battery_current_max",      type: "u8",  scale: 0.16,              offset: 0, decimals: 2, unit: "A",    minSpan: 5.0, plot: false },
+  { name: "adc_battery_current_filtered", type: "u8",  scale: 0.16,              offset: 0, decimals: 2, unit: "A",    minSpan: 5.0, plot: true  },
+  { name: "duty_cycle_target",            type: "u8",  scale: 100.0 / 255.0,     offset: 0, decimals: 1, unit: "%",    minSpan: 20,  plot: false },
+  { name: "duty_cycle_actual",            type: "u8",  scale: 100.0 / 255.0,     offset: 0, decimals: 1, unit: "%",    minSpan: 20,  plot: true  },
+  { name: "pedal_cadence_rpm",            type: "u8",  scale: 1.0,               offset: 0, decimals: 0, unit: "rpm",  minSpan: 30,  plot: false },
+  { name: "throttle",                     type: "u8",  scale: 100.0 / 255.0,     offset: 0, decimals: 1, unit: "%",    minSpan: 20,  plot: false },
+  { name: "assistance_1",                 type: "u8",  scale: 1.0,               offset: 0, decimals: 0, unit: "",     minSpan: 10,  plot: false },
+  { name: "assistance_2",                 type: "u8",  scale: 1.0,               offset: 0, decimals: 0, unit: "",     minSpan: 10,  plot: false },
+  { name: "riding_mode",                  type: "u8",  scale: 1.0,               offset: 0, decimals: 0, unit: "",     minSpan: 5,   plot: false },
+  { name: "throttle_virtual",             type: "u8",  scale: 1.0,               offset: 0, decimals: 0, unit: "",     minSpan: 20,  plot: false },
+  { name: "lead_base_total",              type: "u8",  scale: 11520.0 / 65536.0, offset: 0, decimals: 1, unit: "°",    minSpan: 5.0, plot: false },
+  { name: "lead_corr",                    type: "i8",  scale: 5760.0 / 65536.0,  offset: 0, decimals: 1, unit: "°",    minSpan: 5.0, plot: false },
+  { name: "fw_lead_offset",               type: "u8",  scale: 11520.0 / 65536.0, offset: 0, decimals: 1, unit: "°",    minSpan: 5.0, plot: false },
+  { name: "mon_corr_min",                 type: "i8",  scale: 5760.0 / 65536.0,  offset: 0, decimals: 1, unit: "°",    minSpan: 5.0, plot: false, rawInvalid: 127 },
+  { name: "mon_corr_max",                 type: "i8",  scale: 5760.0 / 65536.0,  offset: 0, decimals: 1, unit: "°",    minSpan: 5.0, plot: false, rawInvalid: -128 },
+  { name: "mon_psi_min_x10",              type: "i8",  scale: 0.2,               offset: 0, decimals: 1, unit: "°",    minSpan: 5.0, plot: false, rawInvalid: 127 },
+  { name: "mon_psi_max_x10",              type: "i8",  scale: 0.2,               offset: 0, decimals: 1, unit: "°",    minSpan: 5.0, plot: false, rawInvalid: -128 },
+  { name: "current_protection_code",      type: "u8",  scale: 1.0,               offset: 0, decimals: 0, unit: "",     minSpan: 10,  plot: false },
+  { name: "mon_debug_in_foc",             type: "u8",  scale: 1.0,               offset: 0, decimals: 0, unit: "",     minSpan: 10,  plot: false },
+  { name: "monitor_system_state",         type: "u8",  scale: 1.0,               offset: 0, decimals: 0, unit: "",     minSpan: 10,  plot: false },
+  { name: "mon_debug_in_motor_current",   type: "u8",  scale: 1.0,               offset: 0, decimals: 0, unit: "",     minSpan: 10,  plot: false },
+  { name: "reserve_u8",                   type: "u8",  scale: 1.0,               offset: 0, decimals: 0, unit: "",     minSpan: 10,  plot: false }
+];
+
+// Données dérivées calculées côté PC
+const DERIVED_FIELDS = [
+  {
+    name: "motor_speed_rpm",
+    decimals: 0,
+    unit: "rpm",
+    minSpan: 500,
+    plot: true,
+    compute: (row) => row.motor_speed_erps * 15
+  },
+  {
+    name: "battery_power_w",
+    decimals: 0,
+    unit: "W",
+    minSpan: 100,
+    plot: true,
+    compute: (row) => row.battery_voltage_mv * row.adc_battery_current_filtered
+  },
+  {
+    name: "human_power_w",
+    decimals: 0,
+    unit: "W",
+    minSpan: 100,
+    plot: false,
+    compute: (row) => (row.pedal_torque_normalized * 9.81 * 0.17) * (2 * Math.PI * row.pedal_cadence_rpm / 60)
+  }
+];
+
+const ALL_FIELDS = [...STRUCT_FIELDS, ...DERIVED_FIELDS];
+
+// --- Décodage exact de ui8_m_system_state ---
+function decodeSystemState(state) {
+  if (state === 0) return "0 : None (OK)";
+  const flags = [];
+  if (state & 1)        flags.push("Motor not init (1)");
+  if (state & (1 << 1)) flags.push("Torque Fault (2)");
+  if (state & (1 << 2)) flags.push("Cadence fault (4)");
+  if (state & (1 << 3)) flags.push("Motor Blocked (8)");
+  if (state & (1 << 4)) flags.push("Throttle Fault (16)");
+  if (state & (1 << 5)) flags.push("Fatal error / Undervoltage (32)");
+  if (state & (1 << 6)) flags.push("Overcurrent (64)");
+  if (state & (1 << 7)) flags.push("Speed fault (128)");
+  return `${state} -> ${flags.join(" | ")}`;
+}
+
+const PROTECTION_CODES = {
+  0:   "0 : Aucune protection",
+  14:  "14 : FATAL Phase Peak (>64 A)",
+  28:  "28 : FATAL Phase Critical (>74 A)",
+  42:  "42 : FATAL Batt Overcurrent",
+  56:  "56 : FATAL Idc Fast (>52 A)",
+  70:  "70 : FATAL VADC Comparator (>65 A)",
+  112: "112 : SOFT Phase RMS (>52 A)",
+  126: "126 : SOFT Idc Slow (>24 A)",
+  140: "140 : SOFT Reg Fail"
+};
+
+function decodeProtectionCode(code) {
+  return PROTECTION_CODES[code] || `${code} : Code inconnu`;
+}
+
+const PALETTE = ["#38bdf8", "#f43f5e", "#4ade80", "#facc15", "#c084fc", "#fb923c"];
+const TYPE_SIZES = { u32: 4, i32: 4, u16: 2, i16: 2, u8: 1, i8: 1 };
+const SAMPLE_SIZE = STRUCT_FIELDS.reduce((acc, f) => acc + TYPE_SIZES[f.type], 0); // 48 octets
+
+let activeFieldNames = ALL_FIELDS.filter(f => f.plot).slice(0, 6).map(f => f.name);
+
+let samples = [];
+let viewStart = 0;
+let viewCount = 500;
+let cursorIndex = 0;
+let globalStats = {};
+
+const canvas = document.getElementById("chartCanvas");
+const ctx = canvas.getContext("2d");
+
+function getActiveFields() {
+  return activeFieldNames.map((name, idx) => {
+    const f = ALL_FIELDS.find(x => x.name === name);
+    return { ...f, color: PALETTE[idx % PALETTE.length] };
+  });
+}
+
+function createFieldRow(f, isChecked, color) {
+  const tr = document.createElement("tr");
+  const dotHtml = isChecked ? `<span class="color-dot" style="background:${color};"></span>` : "";
+  tr.innerHTML = `
+    <td class="col-plot">
+      <span class="plot-cell-wrap">
+        <input type="checkbox" class="plot-cb" data-field="${f.name}" ${isChecked ? "checked" : ""}>
+        ${dotHtml}
+      </span>
+    </td>
+    <td class="col-name">${f.name} <span style="color:var(--muted)">${f.unit}</span></td>
+    <td class="val-cell col-val" id="val-${f.name}">-</td>
+    <td class="stat-cell col-stat" id="min-${f.name}">-</td>
+    <td class="stat-cell col-stat" id="max-${f.name}">-</td>
+  `;
+  return tr;
+}
+
+function renderSidebarLists() {
+  const activeBody = document.getElementById("activeVarsBody");
+  const inactiveBody = document.getElementById("inactiveVarsBody");
+  activeBody.innerHTML = "";
+  inactiveBody.innerHTML = "";
+
+  const activeFields = getActiveFields();
+  document.getElementById("activeCountLabel").textContent = activeFields.length;
+  document.getElementById("emptyActiveHint").style.display = activeFields.length === 0 ? "block" : "none";
+
+  activeFields.forEach(f => {
+    activeBody.appendChild(createFieldRow(f, true, f.color));
+  });
+
+  const inactiveFields = ALL_FIELDS
+    .filter(f => !activeFieldNames.includes(f.name))
+    .sort((a, b) => a.name.localeCompare(b.name));
+
+  inactiveFields.forEach(f => {
+    inactiveBody.appendChild(createFieldRow(f, false, "transparent"));
+  });
+
+  document.querySelectorAll(".plot-cb").forEach(cb => {
+    cb.addEventListener("change", (e) => {
+      const name = e.target.dataset.field;
+      if (e.target.checked) {
+        if (activeFieldNames.length >= 6) {
+          e.target.checked = false;
+          alert("Maximum 6 courbes simultanées.");
+          return;
+        }
+        activeFieldNames.push(name);
+      } else {
+        activeFieldNames = activeFieldNames.filter(n => n !== name);
+      }
+      renderSidebarLists();
+      updateAllMinMaxCells();
+      updateCursorPanel();
+      drawChart();
+    });
+  });
+
+  if (samples.length > 0) {
+    updateAllMinMaxCells();
+    updateCursorPanel();
+  }
+}
+
+function parseBinaryBuffer(buffer, sourceName) {
+  const view = new DataView(buffer);
+
+  samples = [];
+  globalStats = {};
+  ALL_FIELDS.forEach(f => {
+    globalStats[f.name] = { min: Infinity, minIdx: 0, max: -Infinity, maxIdx: 0 };
+  });
+
+  let bytePos = 0;
+  while (bytePos + SAMPLE_SIZE <= buffer.byteLength) {
+    // Saute les pages partielles remplies de 0xFF
+    let isPadding = true;
+    for (let b = 0; b < SAMPLE_SIZE; b++) {
+      if (view.getUint8(bytePos + b) !== 0xFF) { isPadding = false; break; }
+    }
+    if (isPadding) {
+      bytePos = (Math.floor(bytePos / 256) + 1) * 256;
+      continue;
+    }
+
+    const row = { _index: samples.length };
+    let offset = bytePos;
+
+    for (const f of STRUCT_FIELDS) {
+      let raw = 0;
+      switch (f.type) {
+        case "u32": raw = view.getUint32(offset, true); break;
+        case "i32": raw = view.getInt32(offset, true);  break;
+        case "u16": raw = view.getUint16(offset, true); break;
+        case "i16": raw = view.getInt16(offset, true);  break;
+        case "u8":  raw = view.getUint8(offset);        break;
+        case "i8":  raw = view.getInt8(offset);         break;
+      }
+      offset += TYPE_SIZES[f.type];
+
+      if (f.rawInvalid !== undefined && raw === f.rawInvalid) {
+        row[f.name] = null; // Valeur sentinelle MON_NONE : aucune mesure valide
+      } else {
+        const val = Number((raw * f.scale + f.offset).toFixed(f.decimals));
+        row[f.name] = val;
+
+        if (val < globalStats[f.name].min) { globalStats[f.name].min = val; globalStats[f.name].minIdx = row._index; }
+        if (val > globalStats[f.name].max) { globalStats[f.name].max = val; globalStats[f.name].maxIdx = row._index; }
+      }
+    }
+
+    for (const df of DERIVED_FIELDS) {
+      const val = Number(df.compute(row).toFixed(df.decimals));
+      row[df.name] = val;
+
+      if (val < globalStats[df.name].min) { globalStats[df.name].min = val; globalStats[df.name].minIdx = row._index; }
+      if (val > globalStats[df.name].max) { globalStats[df.name].max = val; globalStats[df.name].maxIdx = row._index; }
+    }
+
+    samples.push(row);
+    bytePos += SAMPLE_SIZE;
+  }
+
+  document.getElementById("statusText").textContent = `${sourceName} : ${samples.length} échantillons (${SAMPLE_SIZE} octets/sample)`;
+  ["btnCsv", "btnPrevFast", "btnPrevSlow", "btnNextSlow", "btnNextFast", "gotoSeqInput"].forEach(id => {
+    document.getElementById(id).disabled = samples.length === 0;
+  });
+
+  viewStart = 0;
+  cursorIndex = 0;
+  updateAllMinMaxCells();
+  updateCursorPanel();
+  drawChart();
+}
+
+document.getElementById("fileInput").addEventListener("change", (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = (ev) => parseBinaryBuffer(ev.target.result, file.name);
+  reader.readAsArrayBuffer(file);
+});
+
+document.getElementById("btnDemo").addEventListener("click", () => {
+  const N = 1000;
+  const buf = new ArrayBuffer(N * SAMPLE_SIZE);
+  const v = new DataView(buf);
+
+  for (let i = 0; i < N; i++) {
+    const off = i * SAMPLE_SIZE;
+    const t = i / 40.0;
+    const effort = Math.max(0, Math.sin(t * 0.6) * 0.7 + (i > 550 && i < 680 ? 0.5 * Math.sin((i - 550) * Math.PI / 130) : 0));
+    const speedKmh = Math.min(32, 8 + 18 * (1 - Math.exp(-t * 0.35)) + 3 * Math.sin(t * 0.6));
+
+    let simSysState = 0;
+    if (i < 15) simSysState = 1;
+    else if (i > 600 && i < 640) simSysState = (1 << 6);
+
+    v.setUint32(off + 0,  (i + 1) * 2, true);
+    v.setUint16(off + 4,  Math.round(170 + effort * 240 + Math.sin(t * 12) * 25), true);
+    v.setUint16(off + 6,  Math.round(speedKmh * 7.2), true);
+    v.setUint16(off + 8,  Math.round(52800 - effort * 2400 - i * 0.8), true);
+    v.setUint16(off + 10, Math.round(speedKmh * 10), true);
+    v.setUint16(off + 12, Math.round(effort * 950), true);
+    v.setUint16(off + 14, Math.round(effort * 920), true);
+    v.setUint16(off + 16, Math.round(effort * 900), true);
+    v.setUint16(off + 18, Math.round(effort * 4200), true);
+    v.setUint16(off + 20, Math.round((8 + effort * 18) * 65536 / 360), true);
+    v.setUint16(off + 22, (i > 600 && i < 640) ? 12050 : 0, true);
+
+    v.setUint8(off + 24, Math.min(160, Math.round(effort * 120)));
+    const curTarget = Math.min(131, Math.round(effort * 115));
+    v.setUint8(off + 25, curTarget);
+    v.setUint8(off + 26, 131);
+    v.setUint8(off + 27, Math.round(curTarget * 0.96));
+    const duty = Math.min(254, Math.round((speedKmh / 33) * 254));
+    v.setUint8(off + 28, duty);
+    v.setUint8(off + 29, Math.max(0, duty - 3));
+    v.setUint8(off + 30, effort > 0.05 ? Math.round(62 + effort * 22) : 0);
+    v.setUint8(off + 31, 0);
+    v.setUint8(off + 32, 3);
+    v.setUint8(off + 33, 120);
+    v.setUint8(off + 34, 2);
+    v.setUint8(off + 35, 0);
+    v.setUint8(off + 36, Math.round((8 + effort * 14) / 0.17578));
+    v.setInt8(off + 37,  Math.round((effort - 0.3) * 25));
+    v.setUint8(off + 38, speedKmh > 25 ? Math.round((speedKmh - 25) * 4) : 0);
+    v.setInt8(off + 39, i < 100 ? 127 : -8);
+    v.setInt8(off + 40, i < 100 ? -128 : 12);
+    v.setInt8(off + 41, i < 100 ? 127 : -10);
+    v.setInt8(off + 42, i < 100 ? -128 : 15);
+    v.setUint8(off + 43, (i > 600 && i < 640) ? 126 : 0);
+    v.setUint8(off + 44, 1);
+    v.setUint8(off + 45, simSysState);
+    v.setUint8(off + 46, 0);
+    v.setUint8(off + 47, 0);
+  }
+
+  parseBinaryBuffer(buf, "DEMO_TSDZ8.BIN (Simulé)");
+});
+
+function updateAllMinMaxCells() {
+  if (samples.length === 0) return;
+
+  ALL_FIELDS.forEach(f => {
+    const st = globalStats[f.name];
+    const minCell = document.getElementById(`min-${f.name}`);
+    const maxCell = document.getElementById(`max-${f.name}`);
+
+    if (minCell) {
+      if (st.min === Infinity) {
+        minCell.innerHTML = `<span title="Aucune mesure valide (MON_NONE)">-</span>`;
+      } else {
+        const minSeq = samples[st.minIdx].seq;
+        minCell.innerHTML = `<span class="stat-link" title="Aller au Min (Seq #${minSeq})">${st.min.toFixed(f.decimals)}</span>`;
+        minCell.firstChild.onclick = () => jumpToSample(st.minIdx);
+      }
+    }
+    if (maxCell) {
+      if (st.max === -Infinity) {
+        maxCell.innerHTML = `<span title="Aucune mesure valide (MON_NONE)">-</span>`;
+      } else {
+        const maxSeq = samples[st.maxIdx].seq;
+        maxCell.innerHTML = `<span class="stat-link" title="Aller au Max (Seq #${maxSeq})">${st.max.toFixed(f.decimals)}</span>`;
+        maxCell.firstChild.onclick = () => jumpToSample(st.maxIdx);
+      }
+    }
+  });
+}
+
+function jumpToSample(idx) {
+  if (samples.length === 0) return;
+  cursorIndex = Math.max(0, Math.min(samples.length - 1, idx));
+  viewStart = Math.max(0, Math.min(Math.max(0, samples.length - viewCount), cursorIndex - Math.floor(viewCount / 2)));
+  updateCursorPanel();
+  drawChart();
+}
+
+function updateCursorPanel() {
+  if (samples.length === 0) return;
+  const row = samples[cursorIndex];
+  document.getElementById("cursorSeqLabel").textContent = `Seq #${row.seq} (idx ${cursorIndex})`;
+
+  ALL_FIELDS.forEach(f => {
+    const el = document.getElementById(`val-${f.name}`);
+    if (el) {
+      const val = row[f.name];
+      el.textContent = (val === null || val === undefined) ? "-" : val.toFixed(f.decimals);
+    }
+  });
+
+  const sysEl = document.getElementById("systemStateDecoded");
+  sysEl.textContent = decodeSystemState(row.monitor_system_state);
+  sysEl.className = row.monitor_system_state !== 0 ? "state-badge err" : "state-badge";
+
+  const protEl = document.getElementById("protCodeDecoded");
+  protEl.textContent = decodeProtectionCode(row.current_protection_code);
+  protEl.className = row.current_protection_code !== 0 ? "state-badge err" : "state-badge";
+}
+
+function drawChart() {
+  const rect = canvas.parentElement.getBoundingClientRect();
+  canvas.width = rect.width;
+  canvas.height = rect.height;
+  const W = canvas.width;
+  const H = canvas.height;
+
+  ctx.fillStyle = "#0d1017";
+  ctx.fillRect(0, 0, W, H);
+  if (samples.length === 0) return;
+
+  const endIdx = Math.min(samples.length, viewStart + viewCount);
+  const count = endIdx - viewStart;
+  document.getElementById("windowInfo").textContent = `Fenêtre : idx ${viewStart} à ${endIdx - 1} (Seq ${samples[viewStart].seq} → ${samples[endIdx - 1].seq})`;
+
+  ctx.strokeStyle = "#1e2536";
+  ctx.lineWidth = 1;
+  for (let i = 1; i < 5; i++) {
+    const y = (H / 5) * i;
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+  }
+
+  // On ne retient pour l'affichage que les courbes actives ayant au moins une mesure valide
+  const validActiveFields = getActiveFields().filter(f => globalStats[f.name].min !== Infinity);
+  const padTop = 20, padBottom = 20, plotH = H - padTop - padBottom;
+
+  // Identifie les courbes bridées par minSpan pour les étager verticalement (éviter le chevauchement au centre)
+  const clampedFields = validActiveFields.filter(f => {
+    const rawSpan = globalStats[f.name].max - globalStats[f.name].min;
+    return rawSpan < (f.minSpan || 1);
+  });
+  const clampedCount = clampedFields.length;
+
+  validActiveFields.forEach(f => {
+    const rawMin = globalStats[f.name].min;
+    const rawMax = globalStats[f.name].max;
+    const minSpan = f.minSpan || 1;
+    let minV = rawMin;
+    let maxV = rawMax;
+
+    if ((rawMax - rawMin) < minSpan) {
+      const center = (rawMax + rawMin) / 2;
+      const clampedIdx = clampedFields.findIndex(cf => cf.name === f.name);
+      const targetRatio = (clampedIdx + 1) / (clampedCount + 1);
+      minV = center - targetRatio * minSpan;
+      maxV = minV + minSpan;
+    }
+
+    ctx.strokeStyle = f.color;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+
+    let penDown = false;
+    for (let i = 0; i < count; i++) {
+      const val = samples[viewStart + i][f.name];
+      if (val === null || val === undefined) {
+        penDown = false; // Interrompt le tracé tant que la donnée est MON_NONE
+        continue;
+      }
+      const x = (i / Math.max(1, count - 1)) * W;
+      const y = padTop + plotH - ((val - minV) / (maxV - minV)) * plotH;
+      if (!penDown) {
+        ctx.moveTo(x, y);
+        penDown = true;
+      } else {
+        ctx.lineTo(x, y);
+      }
+    }
+    ctx.stroke();
+  });
+
+  if (cursorIndex >= viewStart && cursorIndex < endIdx) {
+    const cx = ((cursorIndex - viewStart) / Math.max(1, count - 1)) * W;
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath(); ctx.moveTo(cx, 0); ctx.lineTo(cx, H); ctx.stroke();
+    ctx.setLineDash([]);
+  }
+}
+
+canvas.addEventListener("mousemove", (e) => {
+  if (samples.length === 0) return;
+  const rect = canvas.getBoundingClientRect();
+  const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+  const endIdx = Math.min(samples.length, viewStart + viewCount);
+  cursorIndex = viewStart + Math.round(ratio * (endIdx - viewStart - 1));
+  updateCursorPanel();
+  drawChart();
+});
+
+function scrollView(delta) {
+  if (samples.length === 0) return;
+  viewStart = Math.max(0, Math.min(Math.max(0, samples.length - viewCount), viewStart + delta));
+  cursorIndex = Math.max(viewStart, Math.min(viewStart + viewCount - 1, cursorIndex + delta));
+  updateCursorPanel();
+  drawChart();
+}
+
+document.getElementById("btnPrevSlow").onclick = () => scrollView(-10);
+document.getElementById("btnNextSlow").onclick = () => scrollView(10);
+document.getElementById("btnPrevFast").onclick = () => scrollView(-250);
+document.getElementById("btnNextFast").onclick = () => scrollView(250);
+
+document.getElementById("zoomSelect").addEventListener("change", (e) => {
+  viewCount = parseInt(e.target.value, 10);
+  jumpToSample(cursorIndex);
+});
+
+canvas.addEventListener("wheel", (e) => {
+  e.preventDefault();
+  if (samples.length === 0) return;
+  viewCount = e.deltaY > 0 ? Math.min(samples.length, Math.round(viewCount * 1.3)) : Math.max(50, Math.round(viewCount / 1.3));
+  jumpToSample(cursorIndex);
+});
+
+document.addEventListener("keydown", (e) => {
+  if (document.activeElement.tagName === "INPUT" || samples.length === 0) return;
+  const step = e.shiftKey ? Math.max(50, Math.round(viewCount / 2)) : Math.max(1, Math.round(viewCount / 25));
+  if (e.key === "ArrowLeft")  { e.preventDefault(); scrollView(-step); }
+  if (e.key === "ArrowRight") { e.preventDefault(); scrollView(step); }
+});
+
+document.getElementById("gotoSeqInput").addEventListener("change", (e) => {
+  const targetSeq = parseFloat(e.target.value);
+  const foundIdx = samples.findIndex(s => s.seq >= targetSeq);
+  if (foundIdx !== -1) jumpToSample(foundIdx);
+});
+
+document.getElementById("btnCsv").addEventListener("click", () => {
+  const decSep = document.getElementById("decimalSepSelect").value;
+  const header = [
+    ...ALL_FIELDS.map(f => f.unit ? `${f.name}_${f.unit}` : f.name),
+    "system_state_decoded",
+    "protection_code_decoded"
+  ].join(";");
+  const lines = [header];
+
+  for (const row of samples) {
+    const formattedRow = ALL_FIELDS.map(f => {
+      const val = row[f.name];
+      if (val === null || val === undefined) return "";
+      const str = val.toFixed(f.decimals);
+      return decSep === "," ? str.replace(".", ",") : str;
+    });
+    formattedRow.push(decodeSystemState(row.monitor_system_state));
+    formattedRow.push(decodeProtectionCode(row.current_protection_code));
+    lines.push(formattedRow.join(";"));
+  }
+
+  const blob = new Blob(["\uFEFF" + lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = "tsdz8_log_converti.csv";
+  link.click();
+});
+
+window.addEventListener("resize", drawChart);
+renderSidebarLists();
+</script>
+</body>
+</html>

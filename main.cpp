@@ -49,6 +49,14 @@
 static_assert(SAMPLE_WORDS > 0, "Au moins une adresse SWD doit etre activee !");
 static_assert((FLASH_LOG_ALLOC_SIZE % FLASH_SECTOR_SIZE) == 0, "FLASH_LOG_ALLOC_SIZE doit etre un multiple de 4096 !");
 
+// Bloc d'alignement = plus petit multiple commun de SAMPLE_BYTES et d'une page (256),
+// calcule a la compilation (48 octets -> 768). Chaque bloc commence sur un echantillon.
+// L'ecriture en Flash reste faite page par page (256 octets).
+static constexpr uint32_t pgcd(uint32_t a, uint32_t b) { return b ? pgcd(b, a % b) : a; }
+static constexpr uint32_t LOG_BLOCK_SIZE  = SAMPLE_BYTES / pgcd(SAMPLE_BYTES, FLASH_PAGE_SIZE) * FLASH_PAGE_SIZE;
+// Zone utilisable : nombre entier de blocs
+static constexpr uint32_t LOG_USABLE_SIZE = (FLASH_LOG_ALLOC_SIZE / LOG_BLOCK_SIZE) * LOG_BLOCK_SIZE;
+
 #define PICO_TOTAL_FLASH_SIZE   (2 * 1024 * 1024)
 uint32_t g_flash_log_offset   = PICO_TOTAL_FLASH_SIZE - FLASH_LOG_ALLOC_SIZE;
 uint32_t g_flash_log_max_size = FLASH_LOG_ALLOC_SIZE;
@@ -104,9 +112,9 @@ void __no_inline_not_in_flash_func(flash_erase_all_logs)(void) {
 
 uint32_t scan_existing_log_size(void) {
     const uint8_t* base = (const uint8_t*)(XIP_BASE + g_flash_log_offset);
-    for (uint32_t offset = 0; offset < g_flash_log_max_size; offset += FLASH_PAGE_SIZE) {
+    for (uint32_t offset = 0; offset < LOG_USABLE_SIZE; offset += LOG_BLOCK_SIZE) {
         bool is_erased = true;
-        for (uint32_t i = 0; i < FLASH_PAGE_SIZE; i++) {
+        for (uint32_t i = 0; i < LOG_BLOCK_SIZE; i++) {
             if (base[offset + i] != 0xFF) {
                 is_erased = false;
                 break;
@@ -114,7 +122,7 @@ uint32_t scan_existing_log_size(void) {
         }
         if (is_erased) return offset;
     }
-    return g_flash_log_max_size;
+    return LOG_USABLE_SIZE;
 }
 
 bool append_sample_to_flash(const uint8_t* sample_data, uint32_t len) {
@@ -130,7 +138,7 @@ bool append_sample_to_flash(const uint8_t* sample_data, uint32_t len) {
         src_offset += chunk;
 
         if (page_buf_idx == FLASH_PAGE_SIZE) {
-            if ((g_logged_bytes + FLASH_PAGE_SIZE) <= g_flash_log_max_size) {
+            if ((g_logged_bytes + FLASH_PAGE_SIZE) <= LOG_USABLE_SIZE) {
                 flash_write_page_safe(g_flash_log_offset + g_logged_bytes, page_buffer);
                 g_logged_bytes += FLASH_PAGE_SIZE;
                 page_written = true;
@@ -142,11 +150,13 @@ bool append_sample_to_flash(const uint8_t* sample_data, uint32_t len) {
 }
 
 void flush_partial_page_to_flash(void) {
-    if (page_buf_idx > 0 && (g_logged_bytes + FLASH_PAGE_SIZE) <= g_flash_log_max_size) {
+    if (page_buf_idx > 0 && (g_logged_bytes + FLASH_PAGE_SIZE) <= LOG_USABLE_SIZE) {
         memset(&page_buffer[page_buf_idx], 0xFF, FLASH_PAGE_SIZE - page_buf_idx);
         flash_write_page_safe(g_flash_log_offset + g_logged_bytes, page_buffer);
         g_logged_bytes += FLASH_PAGE_SIZE;
         page_buf_idx = 0;
+        // Saute au bloc suivant (les pages sautees restent effacees, donc a 0xFF)
+        g_logged_bytes = (g_logged_bytes + LOG_BLOCK_SIZE - 1) / LOG_BLOCK_SIZE * LOG_BLOCK_SIZE;
     }
 }
 
@@ -308,7 +318,32 @@ bool xmc_swd_init(void) {
     return true;
 }
 
+// Lit count mots de 32 bits sans jamais risquer de glissement du pipeline SWD
 bool xmc_read_words(uint32_t addr, uint32_t *buf, size_t count) {
+    // 1. Ecrit l'adresse de départ dans AP TAR (addr = 1)
+    if (swd_transfer_retry(1, 0, 1, &addr) != 1) return false;
+
+    // 2. Lance la 1ère lecture pipelined AP DRW (addr = 3, dummy)
+    uint32_t dummy = 0;
+    if (swd_transfer(1, 1, 3, &dummy) != 1) return false;
+
+    // 3. Lit les (count - 1) premiers mots en rafale
+    // Si un WAIT (ack=2) ou un parasite survient sur AP DRW, on rejette immédiatement
+    // la rafale pour éviter tout décalage du pointeur TAR auto-incrémenté.
+    for (size_t i = 0; i < count - 1; i++) {
+        if (swd_transfer(1, 1, 3, &buf[i]) != 1) {
+            return false;
+        }
+    }
+
+    // 4. Récupère le dernier mot dans DP RDBUFF (ap_ndp = 0, addr = 3)
+    if (swd_transfer_retry(0, 1, 3, &buf[count - 1]) != 1) return false;
+
+    return true;
+}
+
+/*
+//bool xmc_read_words(uint32_t addr, uint32_t *buf, size_t count) {
     if (swd_transfer_retry(1, 0, 1, &addr) != 1) return false;
 
     uint32_t dummy = 0;
@@ -322,6 +357,7 @@ bool xmc_read_words(uint32_t addr, uint32_t *buf, size_t count) {
 
     return true;
 }
+*/
 
 // --- Boucle principale ---
 int main() {
@@ -369,7 +405,7 @@ int main() {
         if (time_reached(next_sample_time)) {
             next_sample_time = delayed_by_ms(next_sample_time, SAMPLE_PERIOD_MS);
 
-            if ((g_logged_bytes + page_buf_idx + SAMPLE_BYTES) <= g_flash_log_max_size) {
+            if ((g_logged_bytes + page_buf_idx + SAMPLE_BYTES) <= LOG_USABLE_SIZE) {
                 if (!swd_connected) {
                     swd_connected = xmc_swd_init();
                     if (swd_connected) {
@@ -392,7 +428,74 @@ int main() {
                         }
                     }
                 }
+                if (swd_connected) {
+                    uint32_t sample[SAMPLE_WORDS];
+                    uint32_t seq_confirm = 0;
+                    bool swd_ok = true;
+                    bool frame_consistent = false;
 
+                    for (uint32_t attempt = 0; attempt < MAX_SEQLOCK_RETRIES; attempt++) {
+                        size_t idx = 0;
+                        swd_ok = true;
+
+                        if (ACTIVE_ARRAY_WORDS > 0) {
+                            swd_ok &= xmc_read_words(XMC_ARRAY_ADDR, &sample[idx], ACTIVE_ARRAY_WORDS);
+                            idx += ACTIVE_ARRAY_WORDS;
+                        }
+                        if (XMC_VAR1_ADDR != 0) {
+                            swd_ok &= xmc_read_words(XMC_VAR1_ADDR, &sample[idx++], 1);
+                        }
+                        if (XMC_VAR2_ADDR != 0) {
+                            swd_ok &= xmc_read_words(XMC_VAR2_ADDR, &sample[idx++], 1);
+                        }
+
+                        if (!swd_ok) {
+                            break;
+                        }
+
+                        // Vérifie que seq est pair, non nul, et relit seq pour confirmer l'absence de décalage/collision
+                        if ((sample[0] != 0u) && ((sample[0] & 1u) == 0u)) {
+                            if (!xmc_read_words(XMC_ARRAY_ADDR, &seq_confirm, 1)) {
+                                swd_ok = false;
+                                break;
+                            }
+                            if (seq_confirm == sample[0]) {
+                                frame_consistent = true;
+                                break;
+                            }
+                        }
+                    }
+
+                    if (!swd_ok) {
+                        // En cas d'erreur SWD, envoie un line reset léger pour nettoyer tout état bloqué
+                        swd_connected = false;
+                        blink_counter = 0;
+                    } else {
+                        fail_streak = 0;
+
+                        if (frame_consistent) {
+                            uint32_t current_seq = sample[0];
+
+                            // Garde-fou : ignore toute valeur aberrante de seq (ex. > +4000 d'un coup)
+                            bool seq_plausible = (!has_last_seq)
+                                              || ((current_seq > last_seq) && ((current_seq - last_seq) <= 4000u))
+                                              || ((current_seq < last_seq) && (current_seq <= 200u));
+
+                            if (seq_plausible && (!has_last_seq || (current_seq != last_seq))) {
+                                last_seq = current_seq;
+                                has_last_seq = true;
+
+                                bool page_flushed = append_sample_to_flash((const uint8_t*)sample, SAMPLE_BYTES);
+                                if (page_flushed) {
+                                    led_toggle = !led_toggle;
+                                    set_rgb_led(0, led_toggle ? 25 : 0, 0);
+                                }
+                            }
+                        }
+                    }
+                }
+
+                /*
                 if (swd_connected) {
                     uint32_t sample[SAMPLE_WORDS];
                     bool swd_ok = true;
@@ -448,6 +551,7 @@ int main() {
                         }
                     }
                 }
+                */
             } else {
                 flush_partial_page_to_flash();
                 set_rgb_led(30, 0, 0);

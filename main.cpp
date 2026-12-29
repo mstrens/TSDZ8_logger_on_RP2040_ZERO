@@ -20,8 +20,8 @@
 // Vitesse de l'horloge SWD en kHz (250 kHz validé avec CJMCU-0108)
 #define SWD_CLOCK_KHZ           250
 
-// Période d'échantillonnage en millisecondes (10 ms = 100 Hz)
-#define SAMPLE_PERIOD_MS        10
+// Période d'échantillonnage en millisecondes (5 ms = 200 Hz)
+#define SAMPLE_PERIOD_MS        5
 
 // Adresses RAM fixes dans le XMC1302   
 #define XMC_ARRAY_ADDR          0x20003F00  // Adresse de départ de la structure
@@ -31,10 +31,6 @@
 
 // Nombre maximum de relectures immédiates si seq est impair (écriture TSDZ8 en cours)
 #define MAX_SEQLOCK_RETRIES     5
-
-// Nombre d'échecs SWD consécutifs avant de considérer le vélo éteint et vider la page Flash
-// 25 * 10 ms = 250 ms de perte totale avant flush_partial_page_to_flash()
-#define SWD_LOSS_FLUSH_TICKS    25
 
 // Taille de Flash allouée aux logs (DOIT être un multiple de 4096 octets)
 #define FLASH_LOG_ALLOC_SIZE    (1536 * 1024)
@@ -47,15 +43,11 @@
 #define SAMPLE_BYTES       (SAMPLE_WORDS * 4)
 
 static_assert(SAMPLE_WORDS > 0, "Au moins une adresse SWD doit etre activee !");
+static_assert(SAMPLE_BYTES <= 255, "La taille de trame doit tenir sur 1 octet !");
 static_assert((FLASH_LOG_ALLOC_SIZE % FLASH_SECTOR_SIZE) == 0, "FLASH_LOG_ALLOC_SIZE doit etre un multiple de 4096 !");
 
-// Bloc d'alignement = plus petit multiple commun de SAMPLE_BYTES et d'une page (256),
-// calcule a la compilation (48 octets -> 768). Chaque bloc commence sur un echantillon.
-// L'ecriture en Flash reste faite page par page (256 octets).
-static constexpr uint32_t pgcd(uint32_t a, uint32_t b) { return b ? pgcd(b, a % b) : a; }
-static constexpr uint32_t LOG_BLOCK_SIZE  = SAMPLE_BYTES / pgcd(SAMPLE_BYTES, FLASH_PAGE_SIZE) * FLASH_PAGE_SIZE;
-// Zone utilisable : nombre entier de blocs
-static constexpr uint32_t LOG_USABLE_SIZE = (FLASH_LOG_ALLOC_SIZE / LOG_BLOCK_SIZE) * LOG_BLOCK_SIZE;
+// Zone utilisable : alignée sur des pages Flash de 256 octets
+static constexpr uint32_t LOG_USABLE_SIZE = (FLASH_LOG_ALLOC_SIZE / FLASH_PAGE_SIZE) * FLASH_PAGE_SIZE;
 
 #define PICO_TOTAL_FLASH_SIZE   (2 * 1024 * 1024)
 uint32_t g_flash_log_offset   = PICO_TOTAL_FLASH_SIZE - FLASH_LOG_ALLOC_SIZE;
@@ -65,9 +57,19 @@ uint32_t g_flash_log_max_size = FLASH_LOG_ALLOC_SIZE;
 volatile uint32_t g_logged_bytes = 0;
 volatile bool g_usb_mounted      = false;
 
-// Tampon RAM d'une page Flash (256 octets)
+// Format d'une page Flash (256 octets), identique dans log_viewer.html :
+//   [0] magic  [1] taille d'une trame  [2] position (dans les données) de la première
+//   trame qui commence dans la page, 0xFF si aucune  [3] n° de démarrage
+//   [4..253] 250 octets de données  [254..255] CRC16-CCITT des octets 0..253
+#define PAGE_MAGIC        0xA5
+#define PAGE_HEADER_SIZE  4
+#define PAGE_DATA_SIZE    (FLASH_PAGE_SIZE - PAGE_HEADER_SIZE - 2)
+#define NO_FRAME_START    0xFF
+
 static uint8_t page_buffer[FLASH_PAGE_SIZE];
-static uint32_t page_buf_idx = 0;
+static uint32_t page_fill = 0;                  // Octets de données dans page_buffer
+static uint8_t page_first_frame = NO_FRAME_START;
+static uint8_t g_boot_id = 0;
 
 // --- Pilotage LED RGB WS2812 (RP2040-Zero) ---
 static inline void set_rgb_led(uint8_t r, uint8_t g, uint8_t b) {
@@ -102,62 +104,113 @@ void __no_inline_not_in_flash_func(flash_write_page_safe)(uint32_t offset, const
     restore_interrupts(ints);
 }
 
-void __no_inline_not_in_flash_func(flash_erase_all_logs)(void) {
+void __no_inline_not_in_flash_func(flash_erase_safe)(uint32_t offset, uint32_t len) {
     uint32_t ints = save_and_disable_interrupts();
-    flash_range_erase(g_flash_log_offset, g_flash_log_max_size);
+    flash_range_erase(offset, len);
     restore_interrupts(ints);
-    g_logged_bytes = 0;
-    page_buf_idx = 0;
 }
 
+// Efface de la fin vers le début : une coupure pendant l'effacement laisse intact
+// le début de l'ancien log, et l'enregistrement reprend à sa suite.
+void flash_erase_all_logs(void) {
+    uint32_t end = g_flash_log_max_size;
+    while (end > 0) {
+        uint32_t chunk = (end % FLASH_BLOCK_SIZE) ? (end % FLASH_BLOCK_SIZE) : FLASH_BLOCK_SIZE;
+        end -= chunk;
+        flash_erase_safe(g_flash_log_offset + end, chunk);
+        tud_task();
+    }
+    g_logged_bytes = 0;
+    page_fill = 0;
+    page_first_frame = NO_FRAME_START;
+    g_boot_id = 0;
+}
+
+// Vérifie si une page Flash de 256 octets est totalement vierge (0xFF)
+static bool is_flash_page_erased(const uint8_t* base, uint32_t offset) {
+    for (uint32_t i = 0; i < FLASH_PAGE_SIZE; i++) {
+        if (base[offset + i] != 0xFF) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static uint16_t crc16_ccitt(const uint8_t* data, uint32_t len) {
+    uint16_t crc = 0xFFFF;
+    for (uint32_t i = 0; i < len; i++) {
+        crc ^= (uint16_t)data[i] << 8;
+        for (int b = 0; b < 8; b++) {
+            crc = (crc & 0x8000) ? (uint16_t)((crc << 1) ^ 0x1021) : (uint16_t)(crc << 1);
+        }
+    }
+    return crc;
+}
+
+static bool is_page_valid(const uint8_t* page) {
+    uint16_t stored = page[254] | ((uint16_t)page[255] << 8);
+    return page[0] == PAGE_MAGIC && crc16_ccitt(page, 254) == stored;
+}
+
+// Retourne la position d'écriture (après la dernière page non vierge) et
+// choisit le n° de démarrage : celui de la dernière page valide + 1.
 uint32_t scan_existing_log_size(void) {
     const uint8_t* base = (const uint8_t*)(XIP_BASE + g_flash_log_offset);
-    for (uint32_t offset = 0; offset < LOG_USABLE_SIZE; offset += LOG_BLOCK_SIZE) {
-        bool is_erased = true;
-        for (uint32_t i = 0; i < LOG_BLOCK_SIZE; i++) {
-            if (base[offset + i] != 0xFF) {
-                is_erased = false;
-                break;
-            }
-        }
-        if (is_erased) return offset;
+    uint32_t end = LOG_USABLE_SIZE;
+
+    while (end > 0 && is_flash_page_erased(base, end - FLASH_PAGE_SIZE)) {
+        end -= FLASH_PAGE_SIZE;
     }
-    return LOG_USABLE_SIZE;
+
+    g_boot_id = 0;
+    for (uint32_t off = end; off > 0; off -= FLASH_PAGE_SIZE) {
+        const uint8_t* page = base + off - FLASH_PAGE_SIZE;
+        if (is_page_valid(page)) {
+            g_boot_id = (uint8_t)(page[3] + 1);
+            break;
+        }
+    }
+    return end;
 }
 
+static bool is_log_full(void) {
+    return (g_logged_bytes + FLASH_PAGE_SIZE) > LOG_USABLE_SIZE;
+}
+
+// Ajoute une trame au flux. Seules des pages complètes sont écrites en Flash.
+// Retourne true si au moins une page a été écrite.
 bool append_sample_to_flash(const uint8_t* sample_data, uint32_t len) {
     uint32_t src_offset = 0;
     bool page_written = false;
 
-    while (src_offset < len) {
-        uint32_t space_left = FLASH_PAGE_SIZE - page_buf_idx;
+    if (is_log_full()) return false;
+    if (page_first_frame == NO_FRAME_START) page_first_frame = (uint8_t)page_fill;
+
+    while (src_offset < len && !is_log_full()) {
+        uint32_t space_left = PAGE_DATA_SIZE - page_fill;
         uint32_t chunk = (len - src_offset < space_left) ? (len - src_offset) : space_left;
 
-        memcpy(&page_buffer[page_buf_idx], &sample_data[src_offset], chunk);
-        page_buf_idx += chunk;
+        memcpy(&page_buffer[PAGE_HEADER_SIZE + page_fill], &sample_data[src_offset], chunk);
+        page_fill += chunk;
         src_offset += chunk;
 
-        if (page_buf_idx == FLASH_PAGE_SIZE) {
-            if ((g_logged_bytes + FLASH_PAGE_SIZE) <= LOG_USABLE_SIZE) {
-                flash_write_page_safe(g_flash_log_offset + g_logged_bytes, page_buffer);
-                g_logged_bytes += FLASH_PAGE_SIZE;
-                page_written = true;
-            }
-            page_buf_idx = 0;
+        if (page_fill == PAGE_DATA_SIZE) {
+            page_buffer[0] = PAGE_MAGIC;
+            page_buffer[1] = (uint8_t)len;
+            page_buffer[2] = page_first_frame;
+            page_buffer[3] = g_boot_id;
+            uint16_t crc = crc16_ccitt(page_buffer, 254);
+            page_buffer[254] = (uint8_t)crc;
+            page_buffer[255] = (uint8_t)(crc >> 8);
+
+            flash_write_page_safe(g_flash_log_offset + g_logged_bytes, page_buffer);
+            g_logged_bytes += FLASH_PAGE_SIZE;
+            page_written = true;
+            page_fill = 0;
+            page_first_frame = NO_FRAME_START;
         }
     }
     return page_written;
-}
-
-void flush_partial_page_to_flash(void) {
-    if (page_buf_idx > 0 && (g_logged_bytes + FLASH_PAGE_SIZE) <= LOG_USABLE_SIZE) {
-        memset(&page_buffer[page_buf_idx], 0xFF, FLASH_PAGE_SIZE - page_buf_idx);
-        flash_write_page_safe(g_flash_log_offset + g_logged_bytes, page_buffer);
-        g_logged_bytes += FLASH_PAGE_SIZE;
-        page_buf_idx = 0;
-        // Saute au bloc suivant (les pages sautees restent effacees, donc a 0xFF)
-        g_logged_bytes = (g_logged_bytes + LOG_BLOCK_SIZE - 1) / LOG_BLOCK_SIZE * LOG_BLOCK_SIZE;
-    }
 }
 
 // --- Pilote SWD (ARM ADIv5) ---
@@ -320,44 +373,26 @@ bool xmc_swd_init(void) {
 
 // Lit count mots de 32 bits sans jamais risquer de glissement du pipeline SWD
 bool xmc_read_words(uint32_t addr, uint32_t *buf, size_t count) {
-    // 1. Ecrit l'adresse de départ dans AP TAR (addr = 1)
     if (swd_transfer_retry(1, 0, 1, &addr) != 1) return false;
 
-    // 2. Lance la 1ère lecture pipelined AP DRW (addr = 3, dummy)
     uint32_t dummy = 0;
     if (swd_transfer(1, 1, 3, &dummy) != 1) return false;
 
-    // 3. Lit les (count - 1) premiers mots en rafale
-    // Si un WAIT (ack=2) ou un parasite survient sur AP DRW, on rejette immédiatement
-    // la rafale pour éviter tout décalage du pointeur TAR auto-incrémenté.
     for (size_t i = 0; i < count - 1; i++) {
         if (swd_transfer(1, 1, 3, &buf[i]) != 1) {
             return false;
         }
     }
 
-    // 4. Récupère le dernier mot dans DP RDBUFF (ap_ndp = 0, addr = 3)
     if (swd_transfer_retry(0, 1, 3, &buf[count - 1]) != 1) return false;
 
     return true;
 }
 
-/*
-//bool xmc_read_words(uint32_t addr, uint32_t *buf, size_t count) {
-    if (swd_transfer_retry(1, 0, 1, &addr) != 1) return false;
-
-    uint32_t dummy = 0;
-    if (swd_transfer_retry(1, 1, 3, &dummy) != 1) return false;
-
-    for (size_t i = 0; i < count - 1; i++) {
-        if (swd_transfer_retry(1, 1, 3, &buf[i]) != 1) return false;
-    }
-
-    if (swd_transfer_retry(0, 1, 3, &buf[count - 1]) != 1) return false;
-
-    return true;
+// Vérifie uniquement la validité du compteur de séquence (aucune contrainte sur les données)
+static bool is_sample_complete_and_valid(const uint32_t *sample) {
+    return (sample[0] != 0u) && (sample[0] != 0xFFFFFFFFu) && ((sample[0] & 1u) == 0u);
 }
-*/
 
 // --- Boucle principale ---
 int main() {
@@ -372,7 +407,7 @@ int main() {
     absolute_time_t next_sample_time = make_timeout_time_ms(SAMPLE_PERIOD_MS);
     uint32_t bootsel_hold_ms = 0;
     uint32_t blink_counter = 0;
-    uint32_t fail_streak = 0;
+    uint32_t swd_err_streak = 0;
     bool led_toggle = false;
 
     uint32_t last_seq = 0xFFFFFFFF;
@@ -389,7 +424,7 @@ int main() {
                 set_rgb_led(30, 0, 30);
                 flash_erase_all_logs();
                 has_last_seq = false;
-                fail_streak = 0;
+                swd_err_streak = 0;
                 for (int i = 0; i < 6; i++) {
                     set_rgb_led((i % 2) ? 30 : 0, 0, (i % 2) ? 30 : 0);
                     sleep_ms(80);
@@ -405,21 +440,13 @@ int main() {
         if (time_reached(next_sample_time)) {
             next_sample_time = delayed_by_ms(next_sample_time, SAMPLE_PERIOD_MS);
 
-            if ((g_logged_bytes + page_buf_idx + SAMPLE_BYTES) <= LOG_USABLE_SIZE) {
+            if (!is_log_full()) {
                 if (!swd_connected) {
                     swd_connected = xmc_swd_init();
                     if (swd_connected) {
+                        swd_err_streak = 0;
                         set_rgb_led(0, 25, 0);
                     } else {
-                        // Si la perte de connexion dure plus de SWD_LOSS_FLUSH_TICKS (250 ms),
-                        // alors seulement on considère le vélo éteint et on vide le tampon partiel
-                        if (fail_streak < SWD_LOSS_FLUSH_TICKS) {
-                            fail_streak++;
-                            if (fail_streak >= SWD_LOSS_FLUSH_TICKS) {
-                                flush_partial_page_to_flash();
-                                has_last_seq = false;
-                            }
-                        }
                         uint32_t ticks_per_250ms = (SAMPLE_PERIOD_MS < 250) ? (250 / SAMPLE_PERIOD_MS) : 1;
                         if (++blink_counter >= ticks_per_250ms) {
                             blink_counter = 0;
@@ -428,6 +455,7 @@ int main() {
                         }
                     }
                 }
+
                 if (swd_connected) {
                     uint32_t sample[SAMPLE_WORDS];
                     uint32_t seq_confirm = 0;
@@ -453,8 +481,8 @@ int main() {
                             break;
                         }
 
-                        // Vérifie que seq est pair, non nul, et relit seq pour confirmer l'absence de décalage/collision
-                        if ((sample[0] != 0u) && ((sample[0] & 1u) == 0u)) {
+                        // Vérifie seq pair/non nul et relecture identique
+                        if (is_sample_complete_and_valid(sample)) {
                             if (!xmc_read_words(XMC_ARRAY_ADDR, &seq_confirm, 1)) {
                                 swd_ok = false;
                                 break;
@@ -467,77 +495,21 @@ int main() {
                     }
 
                     if (!swd_ok) {
-                        // En cas d'erreur SWD, envoie un line reset léger pour nettoyer tout état bloqué
-                        swd_connected = false;
-                        blink_counter = 0;
+                        uint32_t abort_val = 0x0000001Eu;
+                        swd_transfer(0, 0, 0, &abort_val);
+
+                        if (++swd_err_streak >= 5u) {
+                            swd_connected = false;
+                            swd_err_streak = 0;
+                            blink_counter = 0;
+                        }
                     } else {
-                        fail_streak = 0;
+                        swd_err_streak = 0;
 
                         if (frame_consistent) {
                             uint32_t current_seq = sample[0];
 
-                            // Garde-fou : ignore toute valeur aberrante de seq (ex. > +4000 d'un coup)
-                            bool seq_plausible = (!has_last_seq)
-                                              || ((current_seq > last_seq) && ((current_seq - last_seq) <= 4000u))
-                                              || ((current_seq < last_seq) && (current_seq <= 200u));
-
-                            if (seq_plausible && (!has_last_seq || (current_seq != last_seq))) {
-                                last_seq = current_seq;
-                                has_last_seq = true;
-
-                                bool page_flushed = append_sample_to_flash((const uint8_t*)sample, SAMPLE_BYTES);
-                                if (page_flushed) {
-                                    led_toggle = !led_toggle;
-                                    set_rgb_led(0, led_toggle ? 25 : 0, 0);
-                                }
-                            }
-                        }
-                    }
-                }
-
-                /*
-                if (swd_connected) {
-                    uint32_t sample[SAMPLE_WORDS];
-                    bool swd_ok = true;
-                    bool frame_consistent = false;
-
-                    for (uint32_t attempt = 0; attempt < MAX_SEQLOCK_RETRIES; attempt++) {
-                        size_t idx = 0;
-                        swd_ok = true;
-
-                        if (ACTIVE_ARRAY_WORDS > 0) {
-                            swd_ok &= xmc_read_words(XMC_ARRAY_ADDR, &sample[idx], ACTIVE_ARRAY_WORDS);
-                            idx += ACTIVE_ARRAY_WORDS;
-                        }
-                        if (XMC_VAR1_ADDR != 0) {
-                            swd_ok &= xmc_read_words(XMC_VAR1_ADDR, &sample[idx++], 1);
-                        }
-                        if (XMC_VAR2_ADDR != 0) {
-                            swd_ok &= xmc_read_words(XMC_VAR2_ADDR, &sample[idx++], 1);
-                        }
-
-                        if (!swd_ok) {
-                            break;
-                        }
-
-                        if ((sample[0] & 1u) == 0) {
-                            frame_consistent = true;
-                            break;
-                        }
-                    }
-
-                    if (!swd_ok) {
-                        // Simple micro-coupure SWD : on demande une réinit SWD au tick suivant
-                        // SANS vider la page Flash (on ne vide qu'après SWD_LOSS_FLUSH_TICKS échecs)
-                        swd_connected = false;
-                        blink_counter = 0;
-                    } else {
-                        fail_streak = 0; // Communication validée : remet le compteur d'échecs à 0
-
-                        if (frame_consistent) {
-                            uint32_t current_seq = sample[0];
-
-                            // N'écrit en Flash que si le numéro de séquence est nouveau
+                            // Toute nouvelle valeur est enregistrée (évite seulement les doublons)
                             if (!has_last_seq || (current_seq != last_seq)) {
                                 last_seq = current_seq;
                                 has_last_seq = true;
@@ -551,10 +523,8 @@ int main() {
                         }
                     }
                 }
-                */
             } else {
-                flush_partial_page_to_flash();
-                set_rgb_led(30, 0, 0);
+                set_rgb_led(30, 0, 0); // Flash pleine
             }
         }
     }
